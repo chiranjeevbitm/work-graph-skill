@@ -323,7 +323,7 @@ def _iter_export_files(src):
 def cmd_ingest_export(a):
     """Parse claude.ai / Cowork data exports into redacted compact transcripts + queue."""
     v = Path(a.vault)
-    projects, convos = {}, []
+    projects, convos, files = {}, [], []
     for name, data in _iter_export_files(a.source):
         try:
             obj = json.loads(data)
@@ -332,6 +332,7 @@ def cmd_ingest_export(a):
                 obj = [json.loads(l) for l in data.decode("utf-8", "replace").splitlines() if l.strip()]
             except Exception:
                 continue
+        files.append((name, obj))
         base = os.path.basename(name).lower()
         if (base.startswith("projects") or "project" in base) and isinstance(obj, list) and obj and isinstance(obj[0], dict) and "chat_messages" not in obj[0]:
             for p in obj:
@@ -390,8 +391,106 @@ def cmd_ingest_export(a):
             added += 1
         qu[uuid] = {"key": uuid, "updated": updated, "source": src, "path": str(rel_path),
                     "status": "pending", "title": title.replace("\t", " "), "date": created}
+    extras = ingest_extras(v, files, a.max_chars, qu, pr)
     save_tsv(state_dir(v) / "queue.tsv", qu, QUEUE_COLS)
+    print(f"extras: {extras}")
     print(f"export: {len(convos)} conversations, {len(projects)} projects | queued new={added} changed={changed} skipped={skipped}")
+
+def _unwrap(obj):
+    if isinstance(obj, dict) and len(obj) == 1 and isinstance(next(iter(obj.values())), list):
+        return next(iter(obj.values()))
+    return obj
+
+def _queue_source(v, qu, pr, key, updated, src, created, title, lines, slug):
+    """Write a redacted source file and queue it unless already processed at this version."""
+    if key in pr and updated <= pr[key]["updated"]:
+        return False
+    created = (created or updated or today())[:10]
+    rel_path = Path("_sources") / src / created[:4] / created[5:7] / f"{created}_{slugify(slug, 40)}_{hashlib.md5(key.encode()).hexdigest()[:8]}.md"
+    write(v / rel_path, redact("\n".join(lines)))
+    qu[key] = {"key": key, "updated": updated, "source": src, "path": str(rel_path),
+               "status": "pending", "title": clean_title(title), "date": created}
+    return True
+
+def ingest_extras(v, files, max_chars, qu, pr):
+    """Claude export extras: Project docs, cloud Claude Code sessions, channels, artifacts index."""
+    n = defaultdict(int)
+    get = lambda suffix: next((_unwrap(o) for name, o in files if name.replace("\\", "/").endswith(suffix)), None)
+    # Project knowledge docs: one source per project
+    for name, o in files:
+        if "/projects/" in "/" + name.replace("\\", "/") and isinstance(o, dict) and o.get("docs"):
+            docs = o["docs"] if isinstance(o["docs"], list) else []
+            lines = [f"# Project: {o.get('name')}", "", f"- uuid: proj-{o.get('uuid')}", "- source: claude-project",
+                     f"- project: {o.get('name')}", f"- created: {o.get('created_at','')}", f"- updated: {o.get('updated_at','')}",
+                     f"- url: https://claude.ai/project/{o.get('uuid')}", "", f"Description: {o.get('description') or '-'}", "",
+                     "## Transcript (compact)", "", "**user** (project docs):"]
+            for d in docs:
+                body = (d.get("content") or "")
+                lines += [f"### {d.get('filename')}", body[:max_chars] + ("\n…[trimmed]" if len(body) > max_chars else ""), ""]
+            if _queue_source(v, qu, pr, f"proj-{o.get('uuid')}", o.get("updated_at", ""), "claude-project",
+                             o.get("created_at"), f"Project docs: {o.get('name')}", lines, o.get("name") or "project"):
+                n["project-docs"] += 1
+    # Cloud Claude Code sessions (scheduled-task runs, remote sessions)
+    tr = get("channel_session_transcripts.json")
+    if isinstance(tr, list):
+        routines = {r.get("routine_id"): r.get("name") for r in (get("routines.json") or []) if isinstance(r, dict)}
+        run_of = {r.get("session_id"): routines.get(r.get("routine_id"), "") for r in (get("routine_runs.json") or []) if isinstance(r, dict)}
+        by = defaultdict(list)
+        for e in tr:
+            if isinstance(e, dict) and e.get("session_id"):
+                by[e["session_id"]].append(e)
+        for sid, evs in by.items():
+            evs.sort(key=lambda e: e.get("created_at", ""))
+            first_user = good_first_user([_msg_text({"content": e.get("content")} if not isinstance(e.get("content"), str) else {"text": e["content"]}, 300)
+                                          for e in evs if e.get("role") == "user"])
+            title = (f"Scheduled run: {run_of[sid]}" if run_of.get(sid) else first_user) or sid
+            lines = [f"# {clean_title(title)}", "", f"- uuid: ccc-{sid}", "- source: claude-code-cloud",
+                     f"- routine: {run_of.get(sid) or '-'}", f"- created: {evs[0].get('created_at','')}",
+                     f"- updated: {evs[-1].get('created_at','')}", f"- url: https://claude.ai/code/{sid}", "", "## Transcript (compact)", ""]
+            for e in evs:
+                c = e.get("content")
+                t = _msg_text({"text": c} if isinstance(c, str) else {"content": c}, max_chars)
+                if t:
+                    lines += [f"**{e.get('role')}** ({e.get('created_at','')[:16]}):", t, ""]
+            if _queue_source(v, qu, pr, f"ccc-{sid}", evs[-1].get("created_at", ""), "claude-code-cloud",
+                             evs[0].get("created_at"), title, lines, run_of.get(sid) or "cloud-session"):
+                n["cloud-sessions"] += 1
+    # Channels: one source per channel per day
+    msgs = get("channels/messages.json")
+    if isinstance(msgs, list):
+        chans = {}
+        for c in (get("channels/channels.json") or []):
+            if isinstance(c, dict):
+                cont = c.get("content") if isinstance(c.get("content"), dict) else {}
+                chans[c.get("channel_id")] = cont.get("name") or cont.get("title") or str(c.get("channel_id"))[:8]
+        by = defaultdict(list)
+        for m in msgs:
+            if isinstance(m, dict) and m.get("text"):
+                by[(m.get("channel_id"), (m.get("created_at") or "")[:10])].append(m)
+        for (cid, day), ms in by.items():
+            ms.sort(key=lambda m: m.get("created_at", ""))
+            cname = chans.get(cid, str(cid)[:8])
+            lines = [f"# Channel {cname} — {day}", "", f"- uuid: ch-{cid}-{day}", "- source: claude-channel",
+                     f"- created: {ms[0].get('created_at','')}", f"- updated: {ms[-1].get('created_at','')}", "",
+                     "## Transcript (compact)", ""]
+            for m in ms:
+                who = "agent" if m.get("author_agent_id") or m.get("author_routine_id") else "user"
+                t = str(m.get("text"))
+                lines += [f"**{who}** ({m.get('created_at','')[:16]}):", t[:max_chars], ""]
+            if _queue_source(v, qu, pr, f"ch-{cid}-{day}", ms[-1].get("created_at", ""), "claude-channel",
+                             day, f"Channel {cname}: {len(ms)} messages", lines, f"channel-{cname}"):
+                n["channel-days"] += 1
+    # Artifacts index: a single reference source
+    arts = get("artifacts/artifacts.json")
+    if isinstance(arts, list) and arts:
+        upd = max(str(x.get("updated_at") or x.get("created_at") or "") for x in arts if isinstance(x, dict))
+        lines = ["# Artifacts index", "", "- uuid: artifacts-index", "- source: claude-artifacts", f"- created: {upd}",
+                 f"- updated: {upd}", "", "## Transcript (compact)", "", "**user** (artifact list):"]
+        for x in sorted(arts, key=lambda x: str(x.get("created_at", ""))):
+            lines.append(f"- {str(x.get('created_at',''))[:10]} · {x.get('title')} · {x.get('type') or x.get('kind')} · {x.get('link')} — {str(x.get('description') or '')[:160]}")
+        if _queue_source(v, qu, pr, "artifacts-index", upd, "claude-artifacts", upd, "Artifacts index", lines, "artifacts-index"):
+            n["artifacts-index"] += 1
+    return dict(n)
 
 def cmd_ingest_claude_code(a):
     """Parse Claude Code ~/.claude/projects/**.jsonl sessions into compact transcripts + queue."""

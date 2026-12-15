@@ -291,14 +291,14 @@ def _iter_export_files(src):
     src = Path(src)
     if src.is_dir():
         for p in sorted(src.rglob("*")):
-            if p.suffix.lower() == ".json":
+            if p.suffix.lower() in (".json", ".jsonl"):
                 yield str(p), p.read_bytes()
             elif p.suffix.lower() == ".zip":
                 yield from _iter_export_files(p)
     elif src.suffix.lower() == ".zip":
         with zipfile.ZipFile(src) as z:
             for n in z.namelist():
-                if n.lower().endswith(".json"):
+                if n.lower().endswith((".json", ".jsonl")):
                     yield n, z.read(n)
                 elif n.lower().endswith(".zip"):
                     tmp = Path("/tmp") / ("wg_" + hashlib.md5(n.encode()).hexdigest() + ".zip")
@@ -315,17 +315,28 @@ def cmd_ingest_export(a):
         try:
             obj = json.loads(data)
         except Exception:
-            continue
+            try:  # jsonl: one object per line
+                obj = [json.loads(l) for l in data.decode("utf-8", "replace").splitlines() if l.strip()]
+            except Exception:
+                continue
         base = os.path.basename(name).lower()
-        if base.startswith("projects") and isinstance(obj, list):
+        if (base.startswith("projects") or "project" in base) and isinstance(obj, list) and obj and isinstance(obj[0], dict) and "chat_messages" not in obj[0]:
             for p in obj:
                 if isinstance(p, dict) and p.get("uuid"):
                     projects[p["uuid"]] = p.get("name", "")
-        elif isinstance(obj, list) and obj and isinstance(obj[0], dict) and \
-                ("chat_messages" in obj[0] or "messages" in obj[0]):
-            for c in obj:
-                c["_origin"] = a.origin
-                convos.append(c)
+        else:
+            items = obj if isinstance(obj, list) else [obj]
+            if isinstance(obj, dict):
+                for k in ("conversations", "chats", "data", "items"):
+                    if isinstance(obj.get(k), list):
+                        items = obj[k]; break
+            for c in items:
+                if isinstance(c, dict) and ("chat_messages" in c or "messages" in c):
+                    if base.startswith("projects") or "/projects" in name.lower():
+                        c.setdefault("_proj_hint", True)
+                    convos.append(c)
+            if base.startswith("projects") and isinstance(obj, dict) and obj.get("uuid"):
+                projects[obj["uuid"]] = obj.get("name", "")
     pr, qu = processed(v), queue(v)
     added = changed = skipped = 0
     for c in convos:

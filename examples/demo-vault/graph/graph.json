@@ -1,0 +1,168 @@
+{
+ "generated": "2026-12-15",
+ "nodes": [
+  {
+   "id": "2026-12-01-pick-database-for-clinic-app",
+   "type": "session",
+   "title": "Pick database for clinic app",
+   "path": "sessions/2026/12/2026-12-01-pick-database-for-clinic-app.md",
+   "date": "2026-12-01",
+   "status": "done"
+  },
+  {
+   "id": "2026-12-03-deploy-clinic-app-to-vercel",
+   "type": "session",
+   "title": "Deploy clinic app to Vercel",
+   "path": "sessions/2026/12/2026-12-03-deploy-clinic-app-to-vercel.md",
+   "date": "2026-12-03",
+   "status": "done"
+  },
+  {
+   "id": "2026-12-05-company-name-availability-check",
+   "type": "session",
+   "title": "Company name availability check",
+   "path": "sessions/2026/12/2026-12-05-company-name-availability-check.md",
+   "date": "2026-12-05",
+   "status": "done"
+  },
+  {
+   "id": "2026-12-09-records-api-auth-design",
+   "type": "session",
+   "title": "Records API auth design",
+   "path": "sessions/2026/12/2026-12-09-records-api-auth-design.md",
+   "date": "2026-12-09",
+   "status": "done"
+  },
+  {
+   "id": "2026-12-12-door-material-comparison",
+   "type": "session",
+   "title": "Door material comparison",
+   "path": "sessions/2026/12/2026-12-12-door-material-comparison.md",
+   "date": "2026-12-12",
+   "status": "done"
+  },
+  {
+   "id": "azure",
+   "type": "entity",
+   "title": "Azure",
+   "path": "entities/azure.md",
+   "date": "",
+   "status": "stub"
+  },
+  {
+   "id": "clinic-app",
+   "type": "project",
+   "title": "Clinic App",
+   "path": "projects/clinic-app.md",
+   "date": "2026-12-03",
+   "status": "active"
+  },
+  {
+   "id": "company-setup",
+   "type": "project",
+   "title": "Company setup",
+   "path": "projects/company-setup.md",
+   "date": "2026-12-05",
+   "status": "active"
+  },
+  {
+   "id": "health-api",
+   "type": "project",
+   "title": "Health Records API",
+   "path": "projects/health-api.md",
+   "date": "2026-12-09",
+   "status": "active"
+  },
+  {
+   "id": "home-renovation",
+   "type": "project",
+   "title": "Home renovation",
+   "path": "projects/home-renovation.md",
+   "date": "2026-12-12",
+   "status": "active"
+  },
+  {
+   "id": "supabase",
+   "type": "entity",
+   "title": "Supabase",
+   "path": "entities/supabase.md",
+   "date": "",
+   "status": "stub"
+  },
+  {
+   "id": "vercel",
+   "type": "entity",
+   "title": "Vercel",
+   "path": "entities/vercel.md",
+   "date": "",
+   "status": "stub"
+  }
+ ],
+ "edges": [
+  {
+   "source": "2026-12-01-pick-database-for-clinic-app",
+   "relation": "about",
+   "target": "clinic-app"
+  },
+  {
+   "source": "2026-12-01-pick-database-for-clinic-app",
+   "relation": "uses",
+   "target": "supabase"
+  },
+  {
+   "source": "2026-12-03-deploy-clinic-app-to-vercel",
+   "relation": "about",
+   "target": "clinic-app"
+  },
+  {
+   "source": "2026-12-03-deploy-clinic-app-to-vercel",
+   "relation": "uses",
+   "target": "vercel"
+  },
+  {
+   "source": "2026-12-05-company-name-availability-check",
+   "relation": "about",
+   "target": "company-setup"
+  },
+  {
+   "source": "2026-12-09-records-api-auth-design",
+   "relation": "about",
+   "target": "health-api"
+  },
+  {
+   "source": "2026-12-09-records-api-auth-design",
+   "relation": "uses",
+   "target": "azure"
+  },
+  {
+   "source": "2026-12-12-door-material-comparison",
+   "relation": "about",
+   "target": "home-renovation"
+  },
+  {
+   "source": "clinic-app",
+   "relation": "related",
+   "target": "health-api"
+  },
+  {
+   "source": "clinic-app",
+   "relation": "uses",
+   "target": "supabase"
+  },
+  {
+   "source": "clinic-app",
+   "relation": "uses",
+   "target": "vercel"
+  },
+  {
+   "source": "health-api",
+   "relation": "depends_on",
+   "target": "company-setup"
+  },
+  {
+   "source": "health-api",
+   "relation": "uses",
+   "target": "azure"
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+source,relation,target
+2026-12-01-pick-database-for-clinic-app,about,clinic-app
+2026-12-01-pick-database-for-clinic-app,uses,supabase
+2026-12-03-deploy-clinic-app-to-vercel,about,clinic-app
+2026-12-03-deploy-clinic-app-to-vercel,uses,vercel
+2026-12-05-company-name-availability-check,about,company-setup
+2026-12-09-records-api-auth-design,about,health-api
+2026-12-09-records-api-auth-design,uses,azure
+2026-12-12-door-material-comparison,about,home-renovation
+clinic-app,related,health-api
+clinic-app,uses,supabase
+clinic-app,uses,vercel
+health-api,depends_on,company-setup
+health-api,uses,azure

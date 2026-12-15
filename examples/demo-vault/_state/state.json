@@ -1,0 +1,15 @@
+{
+  "backfill": {
+    "chat_cursor_before": "",
+    "chats_done": false,
+    "done": false,
+    "processed_runs": 0
+  },
+  "created": "2026-12-15",
+  "daily": {
+    "last_chat_updated_at": "",
+    "last_git_check": "",
+    "last_run": ""
+  },
+  "last_rebuild": "2026-12-15"
+}

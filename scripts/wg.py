@@ -32,6 +32,19 @@ WIKI_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 
 # --------------------------------------------------------------------------- utils
 
+BOILER = re.compile(r"^(base directory for this skill|<pasted_content|<command-|<local-command|caveat:|\[tool|<system-reminder|<user-prompt-submit-hook|this session is being continued|\[image|\[request interrupted)", re.I)
+
+def clean_title(t, maxlen=110):
+    t = re.sub(r"<[^>]+>", " ", str(t or ""))
+    t = re.sub(r"\s+", " ", t).strip(" #*-:")
+    return (t[:maxlen].rstrip() + ("…" if len(t) > maxlen else "")) or "untitled"
+
+def good_first_user(texts):
+    for t in texts:
+        if t and not BOILER.match(t.strip()):
+            return t
+    return ""
+
 def today():
     return dt.date.today().isoformat()
 
@@ -191,7 +204,7 @@ def load_tsv(p, cols):
 def save_tsv(p, rows, cols):
     out = ["#" + "\t".join(cols)]
     for k in sorted(rows):
-        out.append("\t".join(rows[k].get(c, "") for c in cols))
+        out.append("\t".join(re.sub(r"[\t\r\n]+", " ", str(rows[k].get(c, ""))) for c in cols))
     write(p, "\n".join(out) + "\n")
 
 PROC_COLS = ["key", "updated", "leaf"]
@@ -348,7 +361,7 @@ def cmd_ingest_export(a):
             skipped += 1; continue
         updated = c.get("updated_at") or c.get("created_at") or ""
         created = (c.get("created_at") or updated)[:10]
-        title = c.get("name") or c.get("title") or "untitled"
+        title = clean_title(c.get("name") or c.get("title") or "untitled")
         p_obj = c.get("project")
         proj_uuid = c.get("project_uuid") or (p_obj.get("uuid") if isinstance(p_obj, dict) else None)
         if not projects.get(proj_uuid or "") and isinstance(p_obj, dict) and p_obj.get("name"):
@@ -415,12 +428,12 @@ def cmd_ingest_claude_code(a):
             if not t:
                 continue
             role = msg.get("role", e.get("type"))
-            if role == "user" and not first_user and not t.startswith("[tool"):
-                first_user = t[:80]
+            if role == "user" and not first_user and not BOILER.match(t.strip()):
+                first_user = t[:200]
             body += [f"**{role}** ({e.get('timestamp','')[:16]}):", t, ""]
         if not body:
             continue
-        title = summary or first_user or Path(cwd).name or sid
+        title = clean_title(summary or first_user or Path(cwd).name or sid)
         proj_dir = Path(cwd).name if cwd else f.parent.name
         lines = [f"# {title}", "", f"- uuid: {key}", "- source: claude-code",
                  f"- cwd: {cwd}", f"- repo_dir: {proj_dir}", f"- branch: {branch}",
@@ -433,6 +446,28 @@ def cmd_ingest_claude_code(a):
         added += 1
     save_tsv(state_dir(v) / "queue.tsv", qu, QUEUE_COLS)
     print(f"claude-code: queued {added} sessions")
+
+def cmd_requeue(a):
+    """Rebuild queue.tsv from the _sources/ headers (repairs a damaged queue)."""
+    v = Path(a.vault); pr = processed(v); qu = {}
+    for f in sorted((v / "_sources").rglob("*.md")):
+        t = read(f)
+        hdr = dict(re.findall(r"^- (\w+): (.*)$", t.split("## Transcript", 1)[0], re.M))
+        key = hdr.get("uuid")
+        if not key:
+            continue
+        upd = hdr.get("updated", ""); src = hdr.get("source", f.parts[len(v.parts) + 1])
+        title = t.splitlines()[0].lstrip("# ").strip() if t else ""
+        if BOILER.match(title) or len(title) < 4:
+            users = re.findall(r"\*\*(?:user|human)\*\* \([^)]*\):\n(.*?)(?=\n\*\*|\Z)", t, re.S)
+            title = good_first_user([u.strip() for u in users]) or hdr.get("repo_dir", "") or title
+        title = clean_title(title)
+        date = (hdr.get("created") or upd)[:10] or f.name[:10]
+        status = "done" if key in pr and upd <= pr[key]["updated"] else "pending"
+        qu[key] = {"key": key, "updated": upd, "source": src, "path": str(f.relative_to(v)),
+                   "status": status, "title": title, "date": date}
+    save_tsv(state_dir(v) / "queue.tsv", qu, QUEUE_COLS)
+    print(f"requeue: {len(qu)} items, {sum(1 for r in qu.values() if r['status']=='pending')} pending")
 
 def cmd_queue(a):
     qu = [r for r in queue(a.vault).values() if r["status"] == "pending"]
@@ -777,6 +812,7 @@ def main():
         (["--max-chars"], {"type": int, "default": 4000}))
     add("ingest-claude-code", cmd_ingest_claude_code, (["source"], {}), (["--max-chars"], {"type": int, "default": 3000}))
     add("queue", cmd_queue, (["-n"], {"type": int, "default": 20}), (["--oldest-first"], {"action": "store_true"}))
+    add("requeue", cmd_requeue)
     add("digest", cmd_digest, (["path"], {}), (["--chars"], {"type": int, "default": 1500}))
     add("git-activity", cmd_git_activity, (["repo_dir"], {}), (["repo"], {}), (["--since"], {"default": "1970-01-01"}))
     add("new-session", cmd_new_session, (["--title"], {"required": True}), (["--date"], {"required": True}),

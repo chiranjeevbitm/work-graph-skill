@@ -59,21 +59,28 @@ Everything else comes from `python3 skill/scripts/wg.py rebuild .`, which uses n
 
 Personal threads (car, finance, family events and so on) get `--area personal` and their own hubs.
 
+## Where chats come from
+
+- **Scheduled (cloud) runs cannot see claude.ai past-chat tools.** In those runs, chats arrive only as queued source files.
+- `scripts/local_sync.sh` runs nightly on your computer through launchd (`scripts/install_local_sync.sh`). It copies Claude Code sessions and ingests any Claude/Cowork **export zip** dropped into `~/work-graph-inbox`, then pushes. It uses no tokens.
+- A weekly export (Settings → Privacy → Export data) covers chats, Project chats and Cowork. Dedupe by UUID makes re-exports safe: only new or changed chats get queued.
+- In an **interactive** session that does have past-chat tools, you may also process chats directly from `recent_chats` summaries. The keys are the same, so nothing is duplicated.
+
 ## Workflow: backfill (one time, hourly runs, sequential)
 
-Each run handles a bounded batch (default **25 chats + 15 queued sources**), then commits:
+Each run handles a bounded batch (default **25 queued sources**), then commits:
 
-1. Run `wg.py state .` and read `backfill.chat_cursor_before`.
-2. **Chats phase** (until `backfill.chats_done`): call `recent_chats(n=20, before=<cursor>)`. If the cursor is empty, omit `before` to start from the newest. For each chat, run the per-item workflow. After each page, set `backfill.chat_cursor_before=<oldest updated_at in the page>`. When a page returns fewer than 20 chats, set `backfill.chats_done=true`.
-3. **Sources phase:** `wg.py queue . -n 15 --oldest-first` lists pending export / Claude Code / git items. Run the per-item workflow on each, using `digest` first. Items whose key was already processed come back as SKIP, which handles chats seen in both the export and the chat search.
-4. **Finish phase:** once both are empty, write each month's narrative (≤8 lines under the `<!-- narrative -->` marker in `timeline/YYYY/YYYY-MM.md`, built from that month's leaves), refresh every hub's `Current state`, then set `backfill.done=true`.
+1. Run the cheap exit check first: `wg.py state .` and `wg.py queue . -n 1`. Stop if `backfill.done` is true or nothing is pending.
+2. **Sources phase:** `wg.py queue . -n 25 --oldest-first`. For each item, run `digest` first and then the per-item workflow. Items whose key was already processed come back as SKIP.
+3. **(Interactive sessions only) chats phase:** page `recent_chats(n=20, before=<backfill.chat_cursor_before>)` and process chats from their summaries.
+4. **Finish phase:** once the queue is empty and an export has been ingested (`_state/export_ingested` exists), write each month's narrative (≤8 lines under the `<!-- narrative -->` marker, built from that month's leaves), refresh every hub's `Current state`, then set `backfill.done=true`.
 5. Always end with `rebuild`, `lint`, then `git add -A && git commit && git push`.
 
 ## Workflow: daily update
 
-1. Pick up new and changed chats: `recent_chats(n=20, after=<daily.last_chat_updated_at>)`, paging if needed. Run the per-item workflow, then set `daily.last_chat_updated_at`.
-2. Pick up git activity: for repos listed in hubs' `repos:` that were pushed since `daily.last_git_check` (check `pushed_at` with list_repos), make a shallow clone with `--shallow-since`, then run `wg.py git-activity . <dir> <owner/repo> --since <date>` and process the queued items. Fold git items into the matching session when a chat covers the same work on the same day.
-3. Process any pending queue items (for example a new export the user dropped in).
+1. Process pending queue items. These are new Claude Code sessions and exports pushed by the local sync.
+2. Pick up git activity: for repos listed in hubs' `repos:` that were pushed since `daily.last_git_check` (check `pushed_at` with list_repos), make a shallow clone with `--shallow-since`, then run `wg.py git-activity . <dir> <owner/repo> --since <date>` and process the queued items. Fold git items into the matching session when one covers the same project and day.
+3. If `_state/export_ingested` is more than 7 days old, remind the user to drop a fresh export.
 4. On the 1st of a month, write last month's narrative.
 5. Set `daily.last_run`, then `rebuild`, `lint`, commit and push.
 

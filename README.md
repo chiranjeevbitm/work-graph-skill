@@ -30,12 +30,11 @@
 ```mermaid
 flowchart LR
   subgraph Sources
-    A[claude.ai chats<br/>past-chat tools]
-    B[Project + Cowork chats<br/>data export zip]
+    B[claude.ai chats, Project chats, Cowork<br/>weekly data export zip]
     C[Claude Code<br/>~/.claude/projects jsonl]
     D[git history<br/>your repos]
   end
-  A & B & C & D -->|wg.py ingest + redact| L["_sources/ (lossless, redacted)"]
+  B & C & D -->|local_sync.sh: ingest + redact| L["_sources/ (lossless, redacted)"]
   L -->|model: digest → 1 leaf| S["sessions/ — D0 leaves<br/>(written once)"]
   S -->|wg.py rebuild — 0 tokens| H["projects/ hubs — D1"]
   S --> T["timeline/ — day by day"]
@@ -50,8 +49,9 @@ Two scheduled tasks drive it:
 
 | Task | When | What it does |
 |---|---|---|
+| **Local sync** (your Mac, launchd) | nightly 23:15 | Copies new Claude Code sessions and ingests any export zip in `~/work-graph-inbox`, then pushes. Uses no tokens. |
 | **Backfill** | hourly, until done | Walks your whole history in batches of about 25 chats plus 15 export/code sessions, then switches itself off. A lock file prevents overlapping runs. |
-| **Daily** | nightly | Picks up new or changed chats since the last cursor, plus commits to the repos your hubs list. Writes a monthly narrative on the 1st. |
+| **Daily** | nightly | Turns newly synced sessions and exports into notes, plus commits to the repos your hubs list. Reminds you when your weekly export is due. Writes a monthly narrative on the 1st. |
 
 ## What you get
 
@@ -112,13 +112,14 @@ The scripts are pure Python 3.9+ standard library, so there's nothing to `pip in
    ```
 3. **(Optional) Seed hubs** for your known projects in `projects/`, with `aliases:` and `repos:` (see [`references/schema.md`](references/schema.md)). This keeps the backfill from inventing near-duplicate hubs.
 4. **Create the two scheduled tasks** in Claude with the prompts in [`references/scheduled-prompts.md`](references/scheduled-prompts.md). Swap in your owner and repo, run the backfill hourly and the daily task nightly.
-5. **Bring in what the chat tools can't see:**
-   - *Project chats and Cowork:* go to Settings → Privacy → **Export data**, then run `wg.py ingest-export . export.zip`.
-   - *Claude Code:* copy the jsonl files, then run `wg.py ingest-claude-code . ~/work-graph-inbox/claude-code`.
-     ```bash
-     rsync -a --include='*/' --include='*.jsonl' --exclude='*' ~/.claude/projects/ ~/work-graph-inbox/claude-code/
-     ```
-   - Commit. The next backfill run processes the queue.
+5. **Install the local sync** on your computer. It runs nightly, uses no tokens, and handles Claude Code sessions plus export zips:
+   ```bash
+   git clone https://github.com/you/work-graph ~/work-graph
+   bash ~/work-graph/skill/scripts/install_local_sync.sh 23 15
+   ```
+6. **Export weekly:** go to Claude Settings → Privacy → **Export data** and drop the zip into `~/work-graph-inbox`. Re-exports are safe because chats are deduplicated by UUID.
+
+> Why exports? Scheduled cloud runs can't call the claude.ai past-chat tools, so the export is the one complete source. It also covers Project chats and Cowork.
 
 ## Commands
 
@@ -136,6 +137,7 @@ The scripts are pure Python 3.9+ standard library, so there's nothing to `pip in
 | `wg.py rebuild <vault>` | regenerate hubs' auto sections, stubs, timeline, errors, INDEX, graph (idempotent) |
 | `wg.py lint <vault>` | frontmatter checks + secret redaction sweep |
 | `wg.py stats <vault>` / `state <vault> --set k=v` | inspect / update cursors |
+| `local_sync.sh` / `install_local_sync.sh [HH MM]` | nightly zero-token sync from your computer (launchd) |
 
 ## Token budget
 

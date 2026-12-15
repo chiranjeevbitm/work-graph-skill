@@ -492,6 +492,26 @@ def ingest_extras(v, files, max_chars, qu, pr):
             n["artifacts-index"] += 1
     return dict(n)
 
+def cmd_ingest_chat_summaries(a):
+    """Queue chats from past-chat tool results (JSON list of {uuid,title,summary,updated_at,created_at}).
+    Used by an interactive 'sync chat' that has the claude.ai past-chat tools."""
+    v = Path(a.vault); pr, qu = processed(v), queue(v)
+    data = json.loads(sys.stdin.read() if a.file == "-" else read(a.file))
+    n = 0
+    for c in data:
+        uuid = c.get("uuid") or (c.get("url", "").rstrip("/").split("/")[-1])
+        if not uuid:
+            continue
+        upd = c.get("updated_at", ""); title = c.get("title") or c.get("name") or "untitled"
+        lines = [f"# {clean_title(title)}", "", f"- uuid: {uuid}", "- source: claude-chat", "- project: -",
+                 f"- created: {c.get('created_at') or upd}", f"- updated: {upd}", f"- url: https://claude.ai/chat/{uuid}", "",
+                 "## Export summary", "", (c.get("summary") or "").strip(), "", "## Transcript (compact)", "",
+                 "_(summary only — open the url or read_conversation for detail)_"]
+        if _queue_source(v, qu, pr, uuid, upd, "claude-chat", c.get("created_at") or upd, title, lines, title):
+            n += 1
+    save_tsv(state_dir(v) / "queue.tsv", qu, QUEUE_COLS)
+    print(f"chat summaries: queued {n}")
+
 def cmd_ingest_claude_code(a):
     """Parse Claude Code ~/.claude/projects/**.jsonl sessions into compact transcripts + queue."""
     v = Path(a.vault)
@@ -910,6 +930,7 @@ def main():
     add("ingest-export", cmd_ingest_export, (["source"], {}), (["--origin"], {"default": "claude-chat"}),
         (["--max-chars"], {"type": int, "default": 4000}))
     add("ingest-claude-code", cmd_ingest_claude_code, (["source"], {}), (["--max-chars"], {"type": int, "default": 3000}))
+    add("ingest-chat-summaries", cmd_ingest_chat_summaries, (["file"], {"help": "JSON file or - for stdin"}))
     add("queue", cmd_queue, (["-n"], {"type": int, "default": 20}), (["--oldest-first"], {"action": "store_true"}))
     add("requeue", cmd_requeue)
     add("digest", cmd_digest, (["path"], {}), (["--chars"], {"type": int, "default": 1500}))
